@@ -6,9 +6,13 @@ import type {
   MediaDetail,
   MediaListItem,
   PersonDetail,
+  ProviderInfo,
+  ProviderKind,
   SearchResultItem,
   SessionUser,
+  SubtitlesSearchPayload,
 } from "../../shared/api";
+import { PROVIDER_CATALOG } from "../../shared/api";
 import {
   addBookmark,
   createParty,
@@ -17,9 +21,11 @@ import {
   getPartyTicket,
   getPersonDetail,
   getSession,
+  importExternalSubtitle,
   listBookmarks,
   listLive,
   listMedia,
+  listProviders,
   listSubtitles,
   login,
   logout,
@@ -28,6 +34,7 @@ import {
   register,
   removeBookmark,
   resolveWatch,
+  searchExternalSubtitles,
   searchMedias,
   subtitleFileUrl,
 } from "./lib/api";
@@ -1141,27 +1148,35 @@ function SettingsView({ rotateHero, onToggleRotate, theme, onSelectTheme, server
       </section>
       <section aria-label="Server order" className="settings-card server-order-card">
         <h2>Server Order</h2>
-        <p className="muted">Drag to set which sources are tried first when a title loads.</p>
+        <p className="muted">Drag to set which servers are tried first when a title loads. These are the live playback providers (Quasar, Lumen, Flint, Juniper, …) — the same list as the watch page server row.</p>
         <ul className="server-order-list" data-testid="server-order-list">
-          {serverOrder.map((name, index) => (
-            <li
-              key={name}
-              className={`server-order-item${dragIndex === index ? " dragging" : ""}`}
-              draggable
-              onDragStart={() => setDragIndex(index)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (dragIndex !== null) moveServer(dragIndex, index);
-                setDragIndex(null);
-              }}
-              onDragEnd={() => setDragIndex(null)}
-            >
-              <span className="server-grip" aria-hidden="true">⠿</span>
-              <span className="server-name">{name}</span>
-              <span className="server-rank">{index + 1}</span>
-            </li>
-          ))}
+          {serverOrder.map((id, index) => {
+            const meta = PROVIDER_CATALOG.find((p) => p.id === id);
+            return (
+              <li
+                key={id}
+                className={`server-order-item${dragIndex === index ? " dragging" : ""}`}
+                draggable
+                onDragStart={() => setDragIndex(index)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragIndex !== null) moveServer(dragIndex, index);
+                  setDragIndex(null);
+                }}
+                onDragEnd={() => setDragIndex(null)}
+              >
+                <span className="server-grip" aria-hidden="true">⠿</span>
+                <span className="server-name">{meta?.name ?? id}</span>
+                {meta && (
+                  <span className="server-kind">
+                    {meta.kinds.includes("anime") && !meta.kinds.includes("movie") ? "anime" : meta.kinds.includes("movie") && !meta.kinds.includes("anime") ? "movies & tv" : "movies · tv · anime"}
+                  </span>
+                )}
+                <span className="server-rank">{index + 1}</span>
+              </li>
+            );
+          })}
         </ul>
         <div className="server-order-actions">
           <button
@@ -1428,8 +1443,14 @@ function readRotateHero(): boolean {
   }
 }
 
-const SERVER_PROVIDERS = ["Light", "Nebula", "Sirius", "Rigel", "Polaris", "Warsaw", "Munich", "Paris"] as const;
-type ServerProvider = (typeof SERVER_PROVIDERS)[number];
+/** Default server order = the shared provider catalog (worker registry + UI). */
+const SERVER_PROVIDERS: readonly string[] = PROVIDER_CATALOG.map((p) => p.id);
+type ServerProvider = string;
+
+/** Display name for a provider id (raw id when stale/unknown). */
+function providerDisplayName(id: string): string {
+  return PROVIDER_CATALOG.find((p) => p.id === id)?.name ?? id;
+}
 
 type ThemePreference = "system" | "light" | "dark";
 
@@ -2313,6 +2334,8 @@ interface WatchViewProps {
   onFatalError: () => void;
   onExit: (seriesId: string | null) => void;
   onGoEpisodes: (seriesId: string) => void;
+  /** User's saved server order (provider ids) — applies to the provider list. */
+  serverOrder: readonly string[];
 }
 
 /** Dedicated watch theater (/watch/<kind>/<id>): resolves the clean URL to a
@@ -2320,7 +2343,7 @@ interface WatchViewProps {
     it full-bleed. Reuses the shared playback state (subs, failover, history). */
 function WatchView({
   kind, extId, epId, onPlay, activeSource, srcList, srcIndex,
-  onSelectSource, sourceLabel, subtitles, resumeAt, onFatalError, onExit, onGoEpisodes,
+  onSelectSource, sourceLabel, subtitles, resumeAt, onFatalError, onExit, onGoEpisodes, serverOrder,
 }: WatchViewProps) {
   const [seriesId, setSeriesId] = useState<string | null>(null);
   const [wDetail, setWDetail] = useState<MediaDetail | null>(null);
@@ -2328,9 +2351,113 @@ function WatchView({
   const [startedFor, setStartedFor] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [exhausted, setExhausted] = useState(false);
+  // External server list (dulo-style providers) + the active server.
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [activeProvider, setActiveProvider] = useState<string | null>(null);
   const prevActive = useRef(activeSource);
   const tParam = new URLSearchParams(window.location.search).get("t") ?? "";
   const runKey = `${seriesId ?? ""}:${epId ?? ""}:${tParam}`;
+  const activeProviderInfo = activeProvider
+    ? (providers.find((p) => p.id === activeProvider) ?? null)
+    : null;
+
+  // Current episode coordinates (for provider URLs + subtitle search).
+  const currentEpisode = useMemo(() => {
+    if (!wDetail) return null;
+    const all = wDetail.seasons.flatMap((s) => s.episodes.map((e) => ({ season: s.season_num, ep: e })));
+    const cur = (epId && all.find(({ ep }) => ep.id === epId)) || all[0];
+    return cur ? { seasonNum: cur.season, episodeNum: cur.ep.episode_num, title: cur.ep.title } : null;
+  }, [wDetail, epId]);
+
+  // Fetch the live provider (server) list once the title is known.
+  useEffect(() => {
+    if (!wDetail) return;
+    const providerKind: ProviderKind = wDetail.kind === "anime" ? "anime" : wDetail.kind === "movie" ? "movie" : "tv";
+    const animeMatch = /^anilist-(\d+)$/.exec(wDetail.id);
+    const query: Parameters<typeof listProviders>[0] = { kind: providerKind };
+    if (providerKind === "anime") {
+      if (!animeMatch) return; // no AniList id — providers can't resolve it
+      query.anilistId = animeMatch[1];
+      query.episode = currentEpisode?.episodeNum;
+    } else {
+      if (!wDetail.tmdb_id) return; // no TMDB id — providers can't resolve it
+      query.tmdbId = String(wDetail.tmdb_id);
+      if (providerKind === "tv") {
+        query.season = currentEpisode?.seasonNum;
+        query.episode = currentEpisode?.episodeNum;
+      }
+    }
+    let cancelled = false;
+    listProviders(query)
+      .then((payload) => {
+        if (cancelled) return;
+        // Apply the user's saved server order (unknown ids sink to the end).
+        const ordered = [...payload.providers].sort(
+          (a, b) => (serverOrder.indexOf(a.id) ?? 999) - (serverOrder.indexOf(b.id) ?? 999),
+        );
+        setProviders(ordered);
+      })
+      .catch(() => {
+        if (!cancelled) setProviders([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [wDetail, currentEpisode, serverOrder]);
+
+  // External subtitle search/import (OpenSubtitles + SubDL) for the native player.
+  const [subsState, setSubsState] = useState<{
+    status: "idle" | "searching" | "done" | "error";
+    results: SubtitlesSearchPayload | null;
+    note: string | null;
+    importing: string | null;
+  }>({ status: "idle", results: null, note: null, importing: null });
+  const [importedSubs, setImportedSubs] = useState<Array<{ id: string; language: string; url: string }>>([]);
+  const playerSubtitles = useMemo(() => {
+    // Dedupe by language: imported tracks first (most recent), then the catalog's.
+    const seen = new Set<string>();
+    const merged: Array<{ id: string; language: string; url: string }> = [];
+    for (const t of [...importedSubs, ...subtitles]) {
+      const key = (t.language || "und").toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(t);
+    }
+    return merged;
+  }, [importedSubs, subtitles]);
+
+  const searchSubtitles = useCallback(async () => {
+    if (!wDetail) return;
+    const tmdbId = wDetail.tmdb_id ? String(wDetail.tmdb_id) : null;
+    if (!tmdbId && !wDetail.imdb_id) return;
+    setSubsState({ status: "searching", results: null, note: null, importing: null });
+    try {
+      const payload = await searchExternalSubtitles({
+        tmdbId,
+        imdbId: wDetail.imdb_id,
+        type: wDetail.kind === "movie" ? "movie" : "series",
+        season: wDetail.kind === "movie" ? undefined : currentEpisode?.seasonNum,
+        episode: wDetail.kind === "movie" ? undefined : currentEpisode?.episodeNum,
+        title: wDetail.name,
+      });
+      setSubsState({ status: "done", results: payload, note: null, importing: null });
+    } catch (err) {
+      setSubsState({ status: "error", results: null, note: err instanceof Error ? err.message : "subtitle search failed", importing: null });
+    }
+  }, [wDetail, currentEpisode]);
+
+  const pickSubtitle = useCallback(async (trackId: string, url: string, language: string) => {
+    setSubsState((s) => ({ ...s, importing: trackId }));
+    try {
+      const vtt = await importExternalSubtitle(url);
+      const blob = new Blob([vtt], { type: "text/vtt" });
+      const objectUrl = URL.createObjectURL(blob);
+      setImportedSubs((prev) => [...prev.filter((t) => t.language !== language), { id: trackId, language, url: objectUrl }]);
+      setSubsState((s) => ({ ...s, importing: null }));
+    } catch (err) {
+      setSubsState((s) => ({ ...s, importing: null, note: err instanceof Error ? err.message : "subtitle import failed" }));
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -2414,54 +2541,14 @@ function WatchView({
     );
   }
   const noSource = exhausted || (wError !== null && wDetail !== null);
-  if (noSource && wDetail) {
-    const totalEps = wDetail.seasons.reduce((n, s) => n + s.episodes.length, 0);
-    return (
-      <div className="watch" data-testid="watch-view">
-        <div className="watch-cover" aria-hidden="true">
-          {wDetail.fanart_key && /^https?:\/\//.test(wDetail.fanart_key) && (
-            <img src={wDetail.fanart_key} alt="" className="watch-blur" />
-          )}
-        </div>
-        <button type="button" className="title-back" onClick={() => onExit(seriesId)} aria-label="Back">
-          ←
-        </button>
-        <div className="watch-nosource">
-          <span className="watch-warn" aria-hidden="true">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z" />
-              <path d="M12 9v4M12 17h.01" />
-            </svg>
-          </span>
-          <h2>No playable source</h2>
-          <p className="muted">None of the available servers could play this title right now.</p>
-          <div className="watch-actions">
-            <button type="button" className="watch-btn-primary" onClick={retry}>
-              Try again
-            </button>
-            {totalEps > 1 && (
-              <button type="button" onClick={() => seriesId && onGoEpisodes(seriesId)}>
-                Episodes
-              </button>
-            )}
-            <button type="button" onClick={() => onExit(seriesId)}>
-              Go back
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
   // Loading: blurred art, title, episode line, staged progress.
   const showLoader = !ready && !noSource && !(wError && !wDetail);
   const phase = !wDetail ? 0 : 1;
   let epLine: string | null = null;
-  if (wDetail) {
+  if (wDetail && currentEpisode) {
     const totalEps = wDetail.seasons.reduce((n, s) => n + s.episodes.length, 0);
     if (totalEps > 1) {
-      const all = wDetail.seasons.flatMap((s) => s.episodes.map((e) => ({ season: s.season_num, ep: e })));
-      const cur = (epId && all.find(({ ep }) => ep.id === epId)) || all[0];
-      if (cur) epLine = `S${cur.season} · E${cur.ep.episode_num} — ${cur.ep.title}`;
+      epLine = `S${currentEpisode.seasonNum} · E${currentEpisode.episodeNum} — ${currentEpisode.title}`;
     }
   }
   const status = !wDetail
@@ -2499,23 +2586,162 @@ function WatchView({
           </div>
         </div>
       )}
-      {activeSource && startedFor === runKey && (
-        <VideoPlayer
-          source={activeSource}
-          startAt={resumeAt}
-          subtitles={subtitles}
-          onFatalError={onFatalError}
-          onFirstFrame={() => setReady(true)}
-          title={wDetail?.name}
-          year={wDetail?.year ?? null}
-          episodeLabel={epLine}
-          onPrevEpisode={prevEpisode ?? undefined}
-          sourceList={srcList}
-          sourceIndex={srcIndex}
-          onSelectSource={onSelectSource}
-          sourceLabel={sourceLabel}
-          onBack={() => onExit(seriesId)}
-        />
+      {!showLoader && (providers.length > 0 || srcList.length > 0) && (
+        <div className="server-row" role="tablist" aria-label="Servers">
+          {srcList.length > 0 && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeProviderInfo === null}
+              className={`server-pill${activeProviderInfo === null ? " active" : ""}`}
+              onClick={() => setActiveProvider(null)}
+              data-testid="server-libre"
+            >
+              Libre
+            </button>
+          )}
+          {providers.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="tab"
+              aria-selected={activeProviderInfo?.id === p.id}
+              className={`server-pill${activeProviderInfo?.id === p.id ? " active" : ""}`}
+              onClick={() => setActiveProvider(p.id)}
+              data-testid={`server-${p.id}`}
+            >
+              {p.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {activeProviderInfo ? (
+        <div className="vp vp-embed" data-testid="provider-embed">
+          <div className="vp-top vp-chrome">
+            <button type="button" className="vp-back" onClick={() => onExit(seriesId)} aria-label="Back">
+              ←
+            </button>
+            <div className="vp-titles">
+              <span className="vp-title">{wDetail?.name ?? "Now playing"}</span>
+              {epLine && <span className="vp-episode">{epLine}</span>}
+            </div>
+            <span className="vp-spacer" />
+            <div className="vp-top-actions">
+              {prevEpisode && (
+                <button type="button" className="vp-btn" onClick={prevEpisode} aria-label="Previous episode">
+                  ⏮
+                </button>
+              )}
+              <span className="vp-brand" aria-hidden="true">
+                Libre<span className="vp-brand-dot">.</span>
+              </span>
+            </div>
+          </div>
+          <iframe
+            key={activeProviderInfo.id}
+            className="vp-embed-frame"
+            src={activeProviderInfo.embed_url ?? undefined}
+            title={`${activeProviderInfo.name} player`}
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+            allowFullScreen
+          />
+        </div>
+      ) : noSource && wDetail ? (
+        <>
+          <div className="watch-cover" aria-hidden="true">
+            {wDetail.fanart_key && /^https?:\/\//.test(wDetail.fanart_key) && (
+              <img src={wDetail.fanart_key} alt="" className="watch-blur" />
+            )}
+          </div>
+          <button type="button" className="title-back" onClick={() => onExit(seriesId)} aria-label="Back">
+            ←
+          </button>
+          <div className="watch-nosource">
+            <span className="watch-warn" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z" />
+                <path d="M12 9v4M12 17h.01" />
+              </svg>
+            </span>
+            <h2>No playable source</h2>
+            <p className="muted">
+              None of your media servers could play this title right now
+              {providers.length > 0 ? " — pick a server above, or:" : ", or:"}
+            </p>
+            <div className="watch-actions">
+              <button type="button" className="watch-btn-primary" onClick={retry}>
+                Try again
+              </button>
+              {wDetail.seasons.reduce((n, s) => n + s.episodes.length, 0) > 1 && (
+                <button type="button" onClick={() => seriesId && onGoEpisodes(seriesId)}>
+                  Episodes
+                </button>
+              )}
+              <button type="button" onClick={() => onExit(seriesId)}>
+                Go back
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        activeSource && startedFor === runKey && (
+          <VideoPlayer
+            source={activeSource}
+            startAt={resumeAt}
+            subtitles={playerSubtitles}
+            onFatalError={onFatalError}
+            onFirstFrame={() => setReady(true)}
+            title={wDetail?.name}
+            year={wDetail?.year ?? null}
+            episodeLabel={epLine}
+            onPrevEpisode={prevEpisode ?? undefined}
+            sourceList={srcList}
+            sourceIndex={srcIndex}
+            onSelectSource={onSelectSource}
+            sourceLabel={sourceLabel}
+            onBack={() => onExit(seriesId)}
+          />
+        )
+      )}
+      {wDetail && (wDetail.tmdb_id || wDetail.imdb_id) && !activeProvider && (
+        <div className="subs-import-row" data-testid="subs-import">
+          {(subsState.status === "idle" || subsState.status === "error") && (
+            <button type="button" onClick={() => void searchSubtitles()} data-testid="subs-search-btn">
+              {subsState.status === "error" ? "Retry subtitle search" : "Find subtitles (OpenSubtitles · SubDL)"}
+            </button>
+          )}
+          {subsState.status === "searching" && <span className="muted">Searching OpenSubtitles &amp; SubDL…</span>}
+          {subsState.note && subsState.status === "done" && (
+            <span className="muted subs-note">{subsState.note}</span>
+          )}
+          {subsState.status === "done" && subsState.results && (
+            <div className="subs-results" role="list" aria-label="External subtitle results">
+              {subsState.results.sources.map((src) => (
+                <div key={src.id} className="subs-source">
+                  <span className="subs-source-name">
+                    {src.name}
+                    {!src.available && src.note ? ` — ${src.note}` : ""}
+                  </span>
+                  {src.available && src.tracks.length === 0 && <span className="muted">no tracks</span>}
+                  <div className="subs-track-list">
+                    {src.tracks.slice(0, 12).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        className="subs-chip"
+                        disabled={subsState.importing === t.id}
+                        onClick={() => void pickSubtitle(t.id, t.url, t.lang)}
+                        data-testid="subs-track"
+                      >
+                        {subsState.importing === t.id ? "Importing…" : `${t.lang.toUpperCase()} · ${t.format}`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -2952,7 +3178,10 @@ function App() {
   }, []);
 
   const sourceLabelForPlayer = useCallback(
-    (id: string, index: number) => providerByIdRef.current.get(id) ?? assetLabel(id, index),
+    (id: string, index: number) => {
+      const providerId = providerByIdRef.current.get(id);
+      return providerId ? providerDisplayName(providerId) : assetLabel(id, index);
+    },
     [],
   );
 
@@ -4348,6 +4577,7 @@ function App() {
                   document.querySelector('[data-testid="episode-grid"]')?.scrollIntoView({ behavior: "smooth" });
                 }, 400);
               }}
+              serverOrder={serverOrder}
             />
           );
         })()}

@@ -7,3 +7,11 @@ PLAYBACK_PRESIGN_TTL_SECONDS=1800
 
 # SECRETS — local only; on remote use `wrangler secret put`.
 R2_SECRET_ACCESS_KEY=YOUR_R2_SECRET_ACCESS_KEY
+
+# EXTERNAL SUBTITLES (optional) — the /subtitles/search route degrades without these.
+# Free key: opensubtitles.com → account settings → API key.
+OS_API_KEY=
+OS_USERNAME=
+OS_PASSWORD=
+# SubDL API base (default https://api3.subdl.com) if SubDL re-hosts.
+SUBDL_API_URL=

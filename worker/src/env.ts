@@ -44,4 +44,14 @@ export interface Env {
 
   // Watch parties: realtime room state (Durable Object, 24h rooms).
   PARTY_ROOM: DurableObjectNamespace;
+
+  // External subtitles (OpenSubtitles + SubDL) — optional; the search route
+  // degrades gracefully when absent. Provision via `wrangler secret put`.
+  // OS_API_KEY:     OpenSubtitles v2 API key (api.opensubtitles.com).
+  // OS_USERNAME / OS_PASSWORD: legacy REST v1 session login (raises download limits).
+  // SUBDL_API_URL:  SubDL API base (default https://api3.subdl.com) — re-hostable.
+  OS_API_KEY?: string;
+  OS_USERNAME?: string;
+  OS_PASSWORD?: string;
+  SUBDL_API_URL?: string;
 }

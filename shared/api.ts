@@ -282,3 +282,103 @@ export interface AssetRecord {
   byte_size: number | null;
   duration_seconds: number | null;
 }
+
+// ---- stream providers (dulo-style server list) ----
+// A "provider" is an external playback source (the dulo "server" tabs: Quasar,
+// Lumen, Flint, Juniper, ...). Each provider is data, not code: a set of
+// candidate domains + a URL template. The Worker probes domains and returns a
+// live embed URL per provider so the frontend can render a server row.
+
+/** Kind of external media a provider can resolve. */
+export type ProviderKind = "movie" | "tv" | "anime";
+
+/** One resolvable provider (a "server" tab in the UI). */
+export interface ProviderInfo {
+  /** Stable provider id (e.g. "quasar") — matches the registry + settings order. */
+  id: string;
+  /** Display name (e.g. "Quasar"). */
+  name: string;
+  /** What kinds of media this provider resolves. */
+  kind: ProviderKind;
+  /** How playback is delivered. "iframe" = provider hosts its own player. */
+  mode: "iframe";
+  /** Ready-to-load embed URL for the requested title/episode (null in catalog mode). */
+  embed_url: string | null;
+  /** Which candidate domain was selected (health-probed). */
+  domain: string;
+  /** True when the domain answered a live probe recently. */
+  verified: boolean;
+}
+
+/**
+ * Default provider catalog — the single source of truth shared by the Worker
+ * registry (which adds domains/URL engines) and the frontend (settings order
+ * UI + server row). Order here is the default server order; users reorder per
+ * device via the settings panel.
+ */
+export const PROVIDER_CATALOG: ReadonlyArray<{ id: string; name: string; kinds: ProviderKind[] }> = [
+  { id: "juniper", name: "Juniper", kinds: ["anime"] },
+  { id: "quasar", name: "Quasar", kinds: ["movie", "tv"] },
+  { id: "lumen", name: "Lumen", kinds: ["movie", "tv"] },
+  { id: "flint", name: "Flint", kinds: ["movie", "tv"] },
+  { id: "cinesrc", name: "CineSrc", kinds: ["movie", "tv"] },
+  { id: "kai", name: "Kai", kinds: ["movie", "tv"] },
+  { id: "twoembed", name: "2Embed", kinds: ["movie", "tv"] },
+  { id: "voe", name: "Voe", kinds: ["movie", "tv"] },
+  { id: "kisskh", name: "KissKH", kinds: ["anime"] },
+  { id: "animekai", name: "AnimeKai", kinds: ["anime"] },
+  { id: "flix", name: "Flix", kinds: ["movie", "tv"] },
+  { id: "dovi", name: "Dovi", kinds: ["movie", "tv"] },
+  { id: "boreas", name: "Boreas", kinds: ["movie", "tv"] },
+  { id: "hexa", name: "Hexa", kinds: ["movie", "tv"] },
+  { id: "nexa", name: "Nexa", kinds: ["movie", "tv"] },
+  { id: "cinejoy", name: "CineJoy", kinds: ["movie", "tv"] },
+  { id: "megaplay", name: "MegaPlay", kinds: ["movie", "tv"] },
+  { id: "flixcloud", name: "FlixCloud", kinds: ["movie", "tv"] },
+  { id: "vidfast", name: "VidFast", kinds: ["movie", "tv"] },
+  { id: "vidup", name: "VidUp", kinds: ["movie", "tv"] },
+  { id: "vidcore", name: "VidCore", kinds: ["movie", "tv"] },
+  { id: "vidlink", name: "VidLink", kinds: ["movie", "tv"] },
+  { id: "videasy", name: "Videasy", kinds: ["movie", "tv"] },
+  { id: "vidsrc", name: "VidSrc", kinds: ["movie", "tv"] },
+  { id: "superembed", name: "SuperEmbed", kinds: ["movie", "tv"] },
+];
+
+/** GET /api/v1/providers response. */
+export interface ProvidersPayload {
+  kind: ProviderKind;
+  providers: ProviderInfo[];
+}
+
+// ---- external subtitle search (OpenSubtitles + SubDL) ----
+/** A single downloadable subtitle track from an external source. */
+export interface ExternalSubtitleTrack {
+  /** Stable id within the source (usually the url). */
+  id: string;
+  /** Source it came from. */
+  source: "opensubtitles" | "subdl";
+  /** Language (ISO 639-1, e.g. "en"; provider raw code when unknown). */
+  lang: string;
+  /** Track format ("srt" | "vtt" | ...). */
+  format: string;
+  /** File size in bytes when known. */
+  size: number | null;
+  /** Download URL (worker proxies the body via /subtitles/import). */
+  url: string;
+}
+
+/** One subtitle source block in a search response. */
+export interface SubtitleSourceResult {
+  id: "opensubtitles" | "subdl";
+  name: string;
+  /** Whether the source returned usable data for this request. */
+  available: boolean;
+  /** Human note when unavailable (rate limited, not configured, ...). */
+  note: string | null;
+  tracks: ExternalSubtitleTrack[];
+}
+
+/** GET /api/v1/subtitles/search response. */
+export interface SubtitlesSearchPayload {
+  sources: SubtitleSourceResult[];
+}

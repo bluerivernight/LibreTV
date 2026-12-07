@@ -2,7 +2,7 @@
 
 A self-hosted, Cloudflare-first streaming app for **your own licensed media**. Movies, shows and anime metadata come from TMDB/AniList; video is transcoded to HLS and served from a private R2 bucket through a Worker that checks entitlements before issuing short-lived URLs.
 
-No scraping, no piracy sources, no ads. Live TV uses official broadcaster YouTube embeds.
+No ads. Live TV uses official broadcaster YouTube embeds. The watch page also offers an optional dulo-style **server row** (Quasar, Lumen, Flint, Juniper, …) of external playback providers and external subtitle search (OpenSubtitles + SubDL) — see *Stream providers* below.
 
 ## Architecture
 
@@ -76,6 +76,45 @@ npx wrangler d1 execute libre-db --local --file=subs.sql
 ```
 
 The player lists any imported tracks automatically in its subtitles panel.
+
+## Stream providers (servers)
+
+The watch page shows a dulo-style **server row** above the player: `Libre` (your own
+R2/HLS playback) plus a list of external providers — Juniper, Quasar, Lumen, Flint,
+CineSrc, Kai, 2Embed, Voe, KissKH, AnimeKai and more. Each provider tab plays in an
+iframe; the provider's own player chrome handles the stream.
+
+How it works:
+
+- **`shared/api.ts` → `PROVIDER_CATALOG`** is the single source of truth for provider
+  names, supported kinds and the default order (used by both the Worker and the UI).
+- **`worker/src/providers/registry.ts`** attaches each provider's candidate domains +
+  URL template engine (the provider network rotates domains — `.pizza` is dead, `.st`
+  is live — so every provider lists fallbacks).
+- **`worker/src/providers/health.ts`** probes candidate domains and caches results in
+  D1 (`provider_health`, 10 min TTL up / 2 min down) so most requests are cache hits.
+- **`GET /api/v1/providers?kind=movie|tv|anime[&tmdbId=&anilistId=&season=&episode=]`**
+  returns the ordered provider list with live `embed_url`s. `?catalog=1` returns the
+  list without probing (settings UI).
+- The **settings panel** (Server Order) reorders the same catalog; the order is stored
+  per device in `localStorage` (`libre:server-order`) and applied on the watch page.
+- **Anime** providers resolve AniList ids from the catalog (`anilist-<id>` series);
+  movie/tv providers resolve TMDB ids.
+
+### External subtitle search (runtime)
+
+On the watch page, *Find subtitles* searches **OpenSubtitles** and **SubDL** for the
+current title/episode and lets you import a track straight into the player (the Worker
+fetches and normalizes to WebVTT server-side, so the browser never handles cross-origin
+subtitle files):
+
+- `GET /api/v1/subtitles/search?tmdbId=&imdbId=&type=movie|series[&season=&episode=]`
+- `GET /api/v1/subtitles/import?url=<allowlisted https url>`
+
+OpenSubtitles v2 needs `OS_API_KEY` (set it as a Worker secret or in `worker/.dev.vars`,
+see `worker/.dev.vars.example`); without a key the route falls back to the anonymous
+legacy OpenSubtitles search (IMDb-keyed) and to SubDL. This complements — and does not
+replace — the D1 subtitle import workflow above.
 
 ## Quality checks
 

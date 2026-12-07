@@ -11,6 +11,7 @@ import migrationSql from "../migrations/0001_init.sql?raw";
 import migration2Sql from "../migrations/0002_titles.sql?raw";
 import migration3Sql from "../migrations/0003_review_urls.sql?raw";
 import migration4Sql from "../migrations/0004_live.sql?raw";
+import migration5Sql from "../migrations/0005_provider_health.sql?raw";
 import seedSql from "./fixtures/seed.sql?raw";
 import { HLS_MASTER, HLS_MEDIA } from "./fixtures/hls";
 
@@ -27,6 +28,7 @@ export async function seedDatabase(): Promise<void> {
     }
   }
   for (const stmt of splitSql(migration4Sql)) await testEnv.DB.prepare(stmt).run();
+  for (const stmt of splitSql(migration5Sql)) await testEnv.DB.prepare(stmt).run();
   for (const stmt of splitSql(seedSql)) await testEnv.DB.prepare(stmt).run();
 }
 

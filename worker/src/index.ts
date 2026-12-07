@@ -15,6 +15,8 @@ import { handlePersonDetail } from "./routes/people";
 import { handleSearch } from "./routes/search";
 import { handleBookmarksList, handleBookmarkAdd, handleBookmarkRemove } from "./routes/bookmarks";
 import { handleSubtitlesList, handleSubtitleFile } from "./routes/subtitles";
+import { handleSubsSearch, handleSubsImport } from "./routes/subs-search";
+import { handleProviders } from "./routes/providers";
 import { handlePartyCreate, handlePartyInfo, handlePartySocket, handlePartyTicket } from "./routes/party";
 
 export { PartyRoom } from "./routes/party";
@@ -50,7 +52,13 @@ router.route("GET",    "/api/bookmarks",      handleBookmarksList );
 router.route("POST",   "/api/bookmarks",      handleBookmarkAdd );
 router.route("DELETE", "/api/bookmarks/:id",  handleBookmarkRemove );
 
+// §providers — external stream providers (dulo-style server list)
+router.route("GET",  "/api/providers",         handleProviders );
+
 // §8 — Subtitles (list public; file bodies gated like playback)
+// (search/import registered before the ":id" wildcard so the literals win)
+router.route("GET", "/api/subtitles/search",   handleSubsSearch );
+router.route("GET", "/api/subtitles/import",   handleSubsImport );
 router.route("GET", "/api/subtitles/:id",        handleSubtitlesList );
 router.route("GET", "/api/subtitles/file/:id",   handleSubtitleFile );
 
@@ -82,6 +90,10 @@ router.route("GET",  "/api/v1/search",          handleSearch );
 router.route("GET",    "/api/v1/bookmarks",      handleBookmarksList );
 router.route("POST",   "/api/v1/bookmarks",      handleBookmarkAdd );
 router.route("DELETE", "/api/v1/bookmarks/:id",  handleBookmarkRemove );
+// §providers + external subtitles (v1 aliases)
+router.route("GET", "/api/v1/providers",          handleProviders );
+router.route("GET", "/api/v1/subtitles/search",   handleSubsSearch );
+router.route("GET", "/api/v1/subtitles/import",   handleSubsImport );
 router.route("GET", "/api/v1/subtitles/:id",        handleSubtitlesList );
 router.route("GET", "/api/v1/subtitles/file/:id",   handleSubtitleFile );
 router.route("POST", "/api/v1/parties",             handlePartyCreate );

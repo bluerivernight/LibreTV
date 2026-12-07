@@ -687,6 +687,35 @@ Keep these responsibilities **conceptually distinct** (do not collapse into a si
 - Upstream repositories organize providers around `providers.ts` / `fetchers.ts` (**OBSERVED** at file level; runtime protocol **RECONSTRUCTED / NOT VERIFIED**).
 - Libre's provider interfaces are **Libre's own design** (RECOMMENDED). They are abstractions inspired by the upstream pattern, **not** the exact upstream interfaces.
 
+### 16.3 Implemented: external stream providers ("server" list) + external subtitles (2026-12-07)
+
+The watch page now carries a dulo-style **server row**: `Libre` (native R2/HLS playback) plus external
+providers played in an iframe (Quasar, Lumen, Flint, Juniper, CineSrc, Kai, 2Embed, Voe, KissKH, AnimeKai, …).
+
+- **Data-driven registry** — `shared/api.ts` `PROVIDER_CATALOG` (names, kinds, default order) is the single
+  source of truth; `worker/src/providers/registry.ts` attaches each provider's candidate domains + URL-template
+  engine. The provider network rotates domains fast (`.pizza` dead → `.st` live as of 2026-12-07), so every
+  provider lists fallback domains rather than hard-coding one host.
+- **Health probing** — `worker/src/providers/health.ts` probes candidate domains (representative movie URL,
+  5 s timeout) and caches results in D1 `provider_health` (10 min up / 2 min down TTL), so most requests are
+  cache hits. `GET /api/v1/providers?kind=…` returns the ordered list with a live `embed_url` + `verified` flag;
+  `?catalog=1` skips probing for the settings UI.
+- **URL engines** (audited against the live network 2026-12-07): 6sc
+  (`/embed/movie/{tmdb}`, `/embed/tv/{tmdb} {s} {e}`, `/embed/anime/{anilist} {e}`), 2embed
+  (`/embed/tv/{tmdb}/{s}/{e}`), vidfast (`/tv/{tmdb}/{s}/{e}`), voe (`/tv/{tmdb}?s=&e=`).
+- **Anime** resolves AniList ids from the catalog (`anilist-<id>` series rows) — Juniper (AnimeKai engine),
+  KissKH and AnimeKai cover it. The friend's YumaAnimeAPI (Flask, ianime scraper) is currently down; it can be
+  added later as a native anime API via `SUBDL_API_URL`-style env configuration.
+- **External subtitle search** — `GET /api/v1/subtitles/search` aggregates **OpenSubtitles** (v2 when
+  `OS_API_KEY` is set, anonymous legacy v1 otherwise, IMDb-keyed) and **SubDL** (legit, free, no key;
+  title search → subtitle list → signed `dl.subdl.com` zip URLs scraped from the subtitle page) in parallel,
+  each 10 s time-boxed. `GET /api/v1/subtitles/import?url=…` fetches the track server-side (allowlisted
+  hosts), unzips SubDL archives (minimal ZIP reader + `DecompressionStream`), normalizes SRT→WebVTT, and the
+  browser adds it as a `<track>` on the native player.
+- **Security notes** — iframe providers are third-party players (the legal posture is "your media + optional
+  external servers, user's choice"); the import route is SSRF-guarded by a host allowlist + https-only;
+  provider probing is bounded (≤2 probes/provider/request, cached in D1).
+
 ---
 
 ## 17. Search Architecture

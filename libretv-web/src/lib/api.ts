@@ -11,11 +11,13 @@ import type {
   PartyCreatePayload,
   PartyInfoPayload,
   PersonDetail,
+  ProviderKind,
   ResolvePayload,
   SearchPayload,
   SessionPayload,
   SessionUser,
   SubtitlesPayload,
+  SubtitlesSearchPayload,
 } from "../../../shared/api";
 
 // VITE_API_URL carries the Worker origin in local dev (http://localhost:8787);
@@ -191,4 +193,74 @@ export function partySocketUrl(code: string): string {
   const http = new URL(API_BASE, window.location.origin);
   http.protocol = http.protocol === "https:" ? "wss:" : "ws:";
   return `${http.toString().replace(/\/$/, "")}/parties/${encodeURIComponent(code.trim().toUpperCase())}/socket`;
+}
+
+// ---- stream providers (dulo-style server list) ----
+
+export interface ProvidersQuery {
+  kind: ProviderKind;
+  tmdbId?: string | null;
+  anilistId?: string | null;
+  season?: number;
+  episode?: number;
+  signal?: AbortSignal;
+}
+
+/** Resolve the live provider (server) list for a title/episode. */
+export function listProviders(q: ProvidersQuery): Promise<import("../../../shared/api").ProvidersPayload> {
+  const params = new URLSearchParams();
+  params.set("kind", q.kind);
+  if (q.tmdbId) params.set("tmdbId", q.tmdbId);
+  if (q.anilistId) params.set("anilistId", q.anilistId);
+  if (q.season != null) params.set("season", String(q.season));
+  if (q.episode != null) params.set("episode", String(q.episode));
+  return requestJson<import("../../../shared/api").ProvidersPayload>(`/providers?${params.toString()}`, {
+    signal: q.signal,
+  });
+}
+
+// ---- external subtitle search (OpenSubtitles + SubDL) ----
+
+export interface SubtitleSearchQuery {
+  tmdbId?: string | null;
+  imdbId?: string | null;
+  type: "movie" | "series";
+  season?: number;
+  episode?: number;
+  lang?: string | null;
+  /** Title name — SubDL searches by title. */
+  title?: string | null;
+  signal?: AbortSignal;
+}
+
+/** Search external subtitle sources. Returns per-source blocks (may be unavailable). */
+export function searchExternalSubtitles(q: SubtitleSearchQuery): Promise<SubtitlesSearchPayload> {
+  const params = new URLSearchParams();
+  if (q.tmdbId) params.set("tmdbId", q.tmdbId);
+  if (q.imdbId) params.set("imdbId", q.imdbId);
+  params.set("type", q.type);
+  if (q.season != null) params.set("season", String(q.season));
+  if (q.episode != null) params.set("episode", String(q.episode));
+  if (q.lang) params.set("lang", q.lang);
+  if (q.title) params.set("title", q.title);
+  return requestJson<SubtitlesSearchPayload>(`/subtitles/search?${params.toString()}`, { signal: q.signal });
+}
+
+/** Fetch an external subtitle file body (worker proxies + normalizes to WebVTT). */
+export async function importExternalSubtitle(url: string, signal?: AbortSignal): Promise<string> {
+  const res = await fetch(`${API_BASE}/subtitles/import?url=${encodeURIComponent(url)}`, {
+    signal,
+    credentials: "include",
+  });
+  if (!res.ok) {
+    let message = `${res.status} ${res.statusText}`;
+    try {
+      const body = (await res.json()) as { error?: { message?: string } };
+      if (body.error?.message) message = body.error.message;
+    } catch {
+      // keep the generic message
+    }
+    throw new Error(`subtitle import failed: ${message}`);
+  }
+  return res.text();
 }

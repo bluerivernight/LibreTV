@@ -2189,6 +2189,14 @@
   flex: 1;
 }
 
+.server-kind {
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.45);
+  white-space: nowrap;
+  margin-right: 10px;
+}
+
 .server-rank {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.5);
@@ -3114,14 +3122,158 @@
   background: #000;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
 }
 
 .watch .vp {
   border-radius: 0;
   max-height: none;
-  height: 100svh;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
   aspect-ratio: auto;
+}
+
+/* Provider (server) embed: fills the space the native player would use. */
+.vp-embed {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: #000;
+}
+
+.vp-embed-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: #000;
+}
+
+/* dulo-style server row above the player. */
+.server-row {
+  display: flex;
+  gap: 8px;
+  padding: 12px 18px 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: #000;
+  flex: 0 0 auto;
+}
+
+.server-row::-webkit-scrollbar {
+  display: none;
+}
+
+.server-pill {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #cfc9dd;
+  background: #17131f;
+  border: 1px solid #2a2436;
+  border-radius: 999px;
+  padding: 7px 16px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.server-pill:hover {
+  color: #fff;
+  border-color: #4a4258;
+}
+
+.server-pill.active {
+  color: #0b0b0d;
+  background: #f4f1fa;
+  border-color: #f4f1fa;
+}
+
+.server-pill.active:hover {
+  color: #0b0b0d;
+  border-color: #f4f1fa;
+}
+
+/* External subtitle import row (below the player). */
+.subs-import-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 18px 14px;
+  background: #000;
+  flex: 0 0 auto;
+}
+
+.subs-import-row button {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e8e4f2;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.subs-import-row button:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.subs-note {
+  font-size: 12px;
+}
+
+.subs-results {
+  display: flex;
+  gap: 22px;
+  flex-wrap: wrap;
+}
+
+.subs-source {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 440px;
+}
+
+.subs-source-name {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.subs-track-list {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.subs-chip {
+  font: inherit;
+  font-size: 12px;
+  color: #e8e4f2;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.subs-chip:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.subs-chip:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .watch-message {
