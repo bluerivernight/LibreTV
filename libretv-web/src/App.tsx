@@ -2519,6 +2519,22 @@ function WatchView({
     setStartedFor(null);
   };
 
+  const episodeArray = useMemo(() => {
+    if (!wDetail) return [];
+    return wDetail.seasons.flatMap((s) =>
+      s.episodes.map((e) => ({
+        id: e.id,
+        title: e.title,
+        episode_num: e.episode_num,
+        season_num: s.season_num,
+        overview: e.overview ?? null,
+        release_date: e.release_date ?? null,
+        runtime_minutes: e.runtime_minutes ?? null,
+        still_key: e.still_key ?? null,
+      })),
+    );
+  }, [wDetail]);
+
   const prevEpisode = useMemo(() => {
     if (!wDetail || !epId) return null;
     const all = wDetail.seasons.flatMap((s) => s.episodes.map((e) => ({ season: s.season_num, ep: e })));
@@ -2529,6 +2545,29 @@ function WatchView({
     if (assets.length === 0) return null;
     return () => onPlay(assets[0]!, target.ep.title, undefined, target.ep.id, assets);
   }, [wDetail, epId, onPlay]);
+
+  const nextEpisode = useMemo(() => {
+    if (!wDetail || !epId) return null;
+    const all = wDetail.seasons.flatMap((s) => s.episodes.map((e) => ({ season: s.season_num, ep: e })));
+    const index = all.findIndex(({ ep }) => ep.id === epId);
+    if (index < 0 || index >= all.length - 1) return null;
+    const target = all[index + 1]!;
+    const assets = wDetail.playable_assets_by_episode[target.ep.id] ?? [];
+    if (assets.length === 0) return null;
+    return () => onPlay(assets[0]!, target.ep.title, undefined, target.ep.id, assets);
+  }, [wDetail, epId, onPlay]);
+
+  const onSelectEpisode = useCallback(
+    (episodeId: string) => {
+      if (!wDetail) return;
+      const ep = episodeArray.find((e) => e.id === episodeId);
+      if (!ep) return;
+      const assets = wDetail.playable_assets_by_episode[ep.id] ?? [];
+      if (assets.length === 0) return;
+      onPlay(assets[0]!, ep.title, undefined, ep.id, assets);
+    },
+    [wDetail, episodeArray, onPlay],
+  );
 
   if (wError && !wDetail) {
     return (
@@ -2695,6 +2734,11 @@ function WatchView({
             year={wDetail?.year ?? null}
             episodeLabel={epLine}
             onPrevEpisode={prevEpisode ?? undefined}
+            onNextEpisode={nextEpisode ?? undefined}
+            episodes={episodeArray}
+            currentEpisodeId={epId ?? null}
+            onSelectEpisode={onSelectEpisode}
+            bannerImage={wDetail?.fanart_key ?? null}
             sourceList={srcList}
             sourceIndex={srcIndex}
             onSelectSource={onSelectSource}

@@ -39,8 +39,24 @@ interface VideoPlayerProps {
   year?: number | null;
   /** Episode line under the title, e.g. "S1 · E1 — Episode 1". */
   episodeLabel?: string | null;
-  /** Top-right previous-episode action. Hidden when absent. */
+  /** Top-right previous/next episode actions. Hidden when absent. */
   onPrevEpisode?: () => void;
+  onNextEpisode?: () => void;
+  /** Episode drawer data. Selecting a row uses the real playback/provider flow. */
+  episodes?: Array<{
+    id: string;
+    title: string;
+    episode_num: number;
+    season_num: number;
+    overview?: string | null;
+    release_date?: string | null;
+    runtime_minutes?: number | null;
+    still_key?: string | null;
+  }>;
+  currentEpisodeId?: string | null;
+  onSelectEpisode?: (episodeId: string) => void;
+  /** Fanart used behind the settings source card. */
+  bannerImage?: string | null;
   /** Top-left back action (stop + return). Hidden when absent. */
   onBack?: () => void;
   /** Rendition/source switching (dulo "Sources" view). Hidden when empty. */
@@ -48,6 +64,43 @@ interface VideoPlayerProps {
   sourceIndex?: number;
   onSelectSource?: (index: number) => void;
   sourceLabel?: (id: string, index: number) => string;
+}
+
+type IconName =
+  | "play" | "pause" | "back" | "prev" | "next" | "rewind" | "forward"
+  | "volume" | "muted" | "episodes" | "subtitles" | "settings" | "pip"
+  | "fullscreen" | "quality" | "audio" | "fit" | "boost" | "close" | "check" | "shortcuts";
+
+/** One stroke-based icon family — no platform-dependent emoji glyphs. */
+function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
+  const paths: Record<IconName, React.ReactNode> = {
+    play: <path d="m8 5 11 7-11 7Z" fill="currentColor" stroke="none" />,
+    pause: <><path d="M8 5v14M16 5v14" strokeWidth="3" /></>,
+    back: <><path d="m15 18-6-6 6-6" /><path d="M9 12h11" /></>,
+    prev: <><path d="M6 5v14" /><path d="m18 6-9 6 9 6Z" /></>,
+    next: <><path d="M18 5v14" /><path d="m6 6 9 6-9 6Z" /></>,
+    rewind: <><path d="M4 8V4m0 0h4M4 4l4 4" /><path d="M5 9a8 8 0 1 1-1 7" /><path d="M10 10v5l3 2" /></>,
+    forward: <><path d="M20 8V4m0 0h-4m4 0-4 4" /><path d="M19 9a8 8 0 1 0 1 7" /><path d="M14 10v5l-3 2" /></>,
+    volume: <><path d="M5 10v4h4l5 4V6l-5 4Z" /><path d="M17 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12" /></>,
+    muted: <><path d="M5 10v4h4l5 4V6l-5 4Z" /><path d="m18 10 4 4m0-4-4 4" /></>,
+    episodes: <><path d="M4 6h11M4 12h11M4 18h7" /><path d="m17 15 5 3-5 3Z" /></>,
+    subtitles: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M10 10a3 3 0 1 0 0 4M18 10a3 3 0 1 0 0 4" /></>,
+    settings: <><circle cx="12" cy="12" r="3" /><path d="M19 13.5v-3l-2-.7-.6-1.4.9-1.9-2.1-2.1-1.9.9-1.4-.6L10.5 3h-3l-.7 2-1.4.6-1.9-.9-2.1 2.1.9 1.9-.6 1.4-2 .7v3l2 .7.6 1.4-.9 1.9 2.1 2.1 1.9-.9 1.4.6.7 2h3l.7-2 1.4-.6 1.9.9 2.1-2.1-.9-1.9.6-1.4Z" transform="translate(1.5 1.5) scale(.875)" /></>,
+    pip: <><rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor" stroke="none" /></>,
+    fullscreen: <path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" />,
+    quality: <path d="M4 18v-4m5 4V9m5 9V5m5 13V2" />,
+    audio: <><path d="M4 14V8m4 8V5m4 13V3m4 13V7m4 7v-4" /></>,
+    fit: <path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M9 9h6v6H9z" />,
+    boost: <><path d="M4 10v4h4l5 4V6l-5 4Z" /><path d="M17 9v6m3-8v10" /></>,
+    close: <path d="m6 6 12 12M18 6 6 18" />,
+    check: <path d="m5 12 4 4L19 6" />,
+    shortcuts: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 9h.01M11 9h.01M15 9h.01M7 13h.01M11 13h.01M15 13h.01M8 16h8" /></>,
+  };
+  return (
+    <svg className="vp-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths[name]}
+    </svg>
+  );
 }
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -61,12 +114,14 @@ function fmtTime(total: number): string {
   return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
 }
 
-type Panel = null | "settings" | "sources" | "quality" | "audio" | "subs" | "speed";
+type Panel = null | "settings" | "episodes" | "sources" | "quality" | "audio" | "subs";
 
 const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function VideoPlayer(
   {
     source, className, startAt, subtitles, onFatalError, onFirstFrame,
-    title, episodeLabel, onPrevEpisode, onBack, sourceList, sourceIndex, onSelectSource, sourceLabel,
+    title, episodeLabel, onPrevEpisode, onNextEpisode, onBack,
+    episodes, currentEpisodeId, onSelectEpisode, bannerImage,
+    sourceList, sourceIndex, onSelectSource, sourceLabel,
   },
   ref,
 ) {
@@ -93,6 +148,7 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
   const [fit, setFit] = useState<"fill" | "fit">("fit");
   const [subIndex, setSubIndex] = useState<number | null>(0);
   const [panel, setPanel] = useState<Panel>(null);
+  const [episodeSeason, setEpisodeSeason] = useState<number | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [idle, setIdle] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -351,6 +407,11 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
     poke();
   }, [poke]);
 
+  const seekFromPointer = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width > 0) seekToFraction((e.clientX - rect.left) / rect.width);
+  }, [seekToFraction]);
+
   const toggleMute = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -485,8 +546,12 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
 
   const played = dur > 0 ? Math.min(1, time / dur) : 0;
   const currentLabel = hasSources ? labelOf(sourceList[activeSourceIndex] ?? "", activeSourceIndex) : null;
+  const episodeList = episodes ?? [];
+  const episodeSeasons = Array.from(new Set(episodeList.map((ep) => ep.season_num))).sort((a, b) => a - b);
+  const currentEpisode = episodeList.find((ep) => ep.id === currentEpisodeId) ?? episodeList[0];
+  const shownSeason = episodeSeason ?? currentEpisode?.season_num ?? episodeSeasons[0] ?? 1;
+  const shownEpisodes = episodeList.filter((ep) => ep.season_num === shownSeason);
   const subLabel = subIndex === null ? "Off" : (tracks[subIndex]?.language ?? "Off");
-  const rateLabel = rate === 1 ? "Normal" : `${rate}×`;
   const chromeHidden = idle && panel === null && !showShortcuts;
 
   const closePanel = () => setPanel(null);
@@ -532,15 +597,15 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
           onClick={togglePlay}
           aria-label="Play"
         >
-          ▶
+          <Icon name="play" size={30} />
         </button>
       )}
 
-      {/* Top bar — title on the left, transport + brand on the right. */}
+      {/* Top bar — title on the left, episode navigation + brand on the right. */}
       <div className="vp-top vp-chrome">
         {onBack && (
           <button type="button" className="vp-back" onClick={onBack} aria-label="Back">
-            ←
+            <Icon name="back" size={22} />
           </button>
         )}
         <div className="vp-titles">
@@ -550,101 +615,190 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
         <span className="vp-spacer" />
         <div className="vp-top-actions">
           {onPrevEpisode && (
-            <button type="button" className="vp-btn" onClick={onPrevEpisode} aria-label="Previous episode">
-              ⏮
+            <button type="button" className="vp-btn vp-nav" onClick={onPrevEpisode} aria-label="Previous episode">
+              <Icon name="prev" size={20} />
             </button>
           )}
-          <button type="button" className="vp-btn" onClick={togglePlay} aria-label={isPlaying ? "Pause" : "Play"}>
-            {isPlaying ? "❚❚" : "▶"}
-          </button>
-          <button
-            type="button"
-            className="vp-btn"
-            onClick={() => setPanel(panel === "subs" ? null : "subs")}
-            aria-label="Subtitles"
-            aria-expanded={panel === "subs"}
-          >
-            ▤
-          </button>
+          {onNextEpisode && (
+            <button type="button" className="vp-btn vp-nav" onClick={onNextEpisode} aria-label="Next episode">
+              <Icon name="next" size={20} />
+            </button>
+          )}
           <span className="vp-brand" aria-hidden="true">
             Libre<span className="vp-brand-dot">.</span>
           </span>
         </div>
       </div>
 
-      {/* Settings / sources panel */}
+      {/* Right-side drawers: episodes, settings, sources, quality, audio, subtitles. */}
       {panel !== null && (
-        <div className="vp-panel" role="dialog" aria-label="Player settings">
+        <div
+          className={`vp-panel vp-panel-${panel}`}
+          role="dialog"
+          aria-label={panel === "episodes" ? "Episodes" : panel === "settings" ? "Player settings" : panel}
+          data-testid={`player-panel-${panel}`}
+        >
           {panel === "settings" && (
             <>
               <div className="vp-panel-head">
-                <span className="muted">
-                  {hasSources ? `Source ${activeSourceIndex + 1} / ${sourceList.length}` : "Settings"}
+                <strong>Settings</strong>
+                <button type="button" className="vp-panel-close" onClick={closePanel} aria-label="Close settings">
+                  <Icon name="close" size={18} />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="vp-source-banner"
+                onClick={() => hasSources && setPanel("sources")}
+                disabled={!hasSources}
+                style={bannerImage ? { backgroundImage: `url(${bannerImage})` } : undefined}
+                data-testid="player-source-card"
+              >
+                <span className="vp-source-banner-shade" aria-hidden="true" />
+                <span className="vp-source-banner-copy">
+                  <strong>{title ?? "Now playing"}</strong>
+                  {episodeLabel && <small>{episodeLabel}</small>}
+                  <span className="vp-source-badges">
+                    <span>HLS</span>
+                    {currentLabel && <span>{currentLabel}</span>}
+                  </span>
                 </span>
-                <button type="button" className="vp-x" onClick={closePanel} aria-label="Close settings">
-                  ✕
-                </button>
-              </div>
-              {hasSources && (
-                <button type="button" className="vp-source-card" onClick={() => setPanel("sources")}>
-                  <span className="vp-source-icon" aria-hidden="true">
-                    {(currentLabel ?? "?").charAt(0).toUpperCase()}
-                  </span>
-                  <span className="vp-source-name">{currentLabel}</span>
-                  <span className="muted">In use</span>
-                  <span className="vp-source-meta">
-                    <span>
-                      <span className="muted">Quality</span>
-                      <strong>{currentLabel}</strong>
-                    </span>
-                  </span>
-                </button>
-              )}
-              <div className="vp-rows">
-                {hasSources && (
-                  <button type="button" className="vp-row" onClick={() => setPanel("quality")}>
-                    <span className="muted">Quality</span>
-                    <strong>{currentLabel}</strong>
-                  </button>
-                )}
-                <button type="button" className="vp-row" onClick={() => setPanel("audio")}>
-                  <span className="muted">Audio</span>
-                  <strong>Default</strong>
-                </button>
-                {tracks.length > 0 && (
-                  <button type="button" className="vp-row" onClick={() => setPanel("subs")}>
-                    <span className="muted">Subtitles</span>
-                    <strong>{subLabel}</strong>
-                  </button>
-                )}
-                <button type="button" className="vp-row" onClick={() => setPanel("speed")}>
-                  <span className="muted">Playback speed</span>
-                  <strong>{rateLabel}</strong>
-                </button>
-                <button type="button" className="vp-row" onClick={toggleBoost}>
-                  <span className="muted">Volume boost</span>
-                  <strong>{boost ? "On" : "Off"}</strong>
-                </button>
-              </div>
-              <button type="button" className="vp-row vp-wide" onClick={toggleFit}>
-                <span className="muted">Picture size</span>
-                <strong>{fit === "fill" ? "Fill screen" : "Fit"}</strong>
+                {hasSources && <span className="vp-source-chevron" aria-hidden="true">›</span>}
               </button>
+
+              <div className="vp-speed-row">
+                <span className="vp-row-label"><Icon name="rewind" size={18} /><span>Speed</span></span>
+                <div className="vp-speed-pills" role="group" aria-label="Playback speed">
+                  {SPEEDS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      className={rate === s ? "vp-speed-active" : ""}
+                      aria-pressed={rate === s}
+                      onClick={() => pickRate(s)}
+                      data-testid={`speed-${s}`}
+                    >
+                      {s}×
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="vp-settings-list">
+                {hasSources ? (
+                  <button type="button" className="vp-setting-row" onClick={() => setPanel("quality")}>
+                    <span className="vp-row-label"><Icon name="quality" size={18} /><span>Quality</span></span>
+                    <span className="vp-row-value">{currentLabel}<span aria-hidden="true">›</span></span>
+                  </button>
+                ) : (
+                  <div className="vp-setting-row vp-setting-static">
+                    <span className="vp-row-label"><Icon name="quality" size={18} /><span>Quality</span></span>
+                    <span className="vp-row-value">Auto</span>
+                  </div>
+                )}
+                <button type="button" className="vp-setting-row" onClick={() => setPanel("audio")}>
+                  <span className="vp-row-label"><Icon name="audio" size={18} /><span>Audio</span></span>
+                  <span className="vp-row-value">Default<span aria-hidden="true">›</span></span>
+                </button>
+                <button type="button" className="vp-setting-row" onClick={() => setPanel("subs")}>
+                  <span className="vp-row-label"><Icon name="subtitles" size={18} /><span>Subtitles</span></span>
+                  <span className="vp-row-value">{subLabel}<span aria-hidden="true">›</span></span>
+                </button>
+                <button type="button" className="vp-setting-row" onClick={toggleFit} data-testid="setting-fit">
+                  <span className="vp-row-label"><Icon name="fit" size={18} /><span>Picture size</span></span>
+                  <span className="vp-row-value">{fit === "fill" ? "Fill screen" : "Fit screen"}</span>
+                </button>
+                <button type="button" className="vp-setting-row" onClick={toggleBoost} data-testid="setting-boost">
+                  <span className="vp-row-label"><Icon name="boost" size={18} /><span>Volume boost</span></span>
+                  <span className="vp-row-value">{boost ? "On" : "Off"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="vp-setting-row"
+                  onClick={() => {
+                    closePanel();
+                    setShowShortcuts(true);
+                  }}
+                >
+                  <span className="vp-row-label"><Icon name="shortcuts" size={18} /><span>Keyboard shortcuts</span></span>
+                  <span className="vp-row-value" aria-hidden="true">›</span>
+                </button>
+              </div>
+            </>
+          )}
+
+          {panel === "episodes" && (
+            <>
+              <div className="vp-panel-head">
+                <strong>Episodes</strong>
+                <button type="button" className="vp-panel-close" onClick={closePanel} aria-label="Close episodes">
+                  <Icon name="close" size={18} />
+                </button>
+              </div>
+              <div className="vp-episodes-tools">
+                <label>
+                  <span>Season</span>
+                  <span className="vp-season-select">
+                    <select
+                      value={shownSeason}
+                      onChange={(e) => setEpisodeSeason(Number(e.target.value))}
+                      aria-label="Season"
+                      data-testid="episode-season-select"
+                    >
+                      {episodeSeasons.map((season) => (
+                        <option key={season} value={season}>Season {season}</option>
+                      ))}
+                    </select>
+                  </span>
+                </label>
+                <span>{shownEpisodes.length} episodes</span>
+              </div>
+              <ul className="vp-episode-list">
+                {shownEpisodes.map((ep) => {
+                  const active = ep.id === currentEpisode?.id;
+                  return (
+                    <li key={ep.id}>
+                      <button
+                        type="button"
+                        className={`vp-episode-card${active ? " active" : ""}`}
+                        aria-current={active ? "true" : undefined}
+                        disabled={!onSelectEpisode}
+                        onClick={() => {
+                          onSelectEpisode?.(ep.id);
+                          closePanel();
+                        }}
+                        data-testid={`episode-option-${ep.id}`}
+                      >
+                        <span className="vp-episode-thumb" aria-hidden="true">
+                          {ep.still_key ? <img src={ep.still_key} alt="" /> : <span>{ep.episode_num}</span>}
+                        </span>
+                        <span className="vp-episode-copy">
+                          <strong>{ep.episode_num}. {ep.title}</strong>
+                          <span className="vp-episode-meta">
+                            {[ep.release_date, ep.runtime_minutes ? `${ep.runtime_minutes} min` : null].filter(Boolean).join(" · ")}
+                          </span>
+                          {ep.overview && <span className="vp-episode-overview">{ep.overview}</span>}
+                        </span>
+                        {active && <span className="vp-episode-check" aria-label="Current episode"><Icon name="check" size={18} /></span>}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             </>
           )}
 
           {panel === "sources" && hasSources && (
             <>
               <div className="vp-panel-head">
-                <button type="button" className="vp-backlink" onClick={() => setPanel("settings")}>
-                  Back
-                </button>
+                <button type="button" className="vp-backlink" onClick={() => setPanel("settings")}>Back</button>
                 <strong>Sources</strong>
-                <button type="button" className="vp-x" onClick={closePanel} aria-label="Close sources">
-                  ✕
+                <button type="button" className="vp-panel-close" onClick={closePanel} aria-label="Close sources">
+                  <Icon name="close" size={18} />
                 </button>
               </div>
-              <p className="muted vp-count">{sourceList.length} sources</p>
+              <p className="vp-count">{sourceList.length} sources</p>
               <ul className="vp-sources">
                 {sourceList.map((id, i) => {
                   const active = i === activeSourceIndex;
@@ -659,14 +813,9 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
                           closePanel();
                         }}
                       >
-                        <span className="vp-source-icon" aria-hidden="true">
-                          {labelOf(id, i).charAt(0).toUpperCase()}
-                        </span>
-                        <span className="vp-source-name">
-                          {labelOf(id, i)}
-                          <span className="muted">{active ? "In use" : "Not checked"}</span>
-                        </span>
-                        {active && <span aria-hidden="true">✓</span>}
+                        <span className="vp-source-icon" aria-hidden="true">{labelOf(id, i).charAt(0).toUpperCase()}</span>
+                        <span className="vp-source-name">{labelOf(id, i)}<span>{active ? "In use" : "Available"}</span></span>
+                        {active && <Icon name="check" size={18} />}
                       </button>
                     </li>
                   );
@@ -678,12 +827,10 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
           {panel === "quality" && hasSources && (
             <>
               <div className="vp-panel-head">
-                <button type="button" className="vp-backlink" onClick={() => setPanel("settings")}>
-                  Back
-                </button>
+                <button type="button" className="vp-backlink" onClick={() => setPanel("settings")}>Back</button>
                 <strong>Quality</strong>
-                <button type="button" className="vp-x" onClick={closePanel} aria-label="Close quality">
-                  ✕
+                <button type="button" className="vp-panel-close" onClick={closePanel} aria-label="Close quality">
+                  <Icon name="close" size={18} />
                 </button>
               </div>
               <ul className="vp-options">
@@ -699,7 +846,7 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
                       }}
                     >
                       <span>{labelOf(id, i)}</span>
-                      {i === activeSourceIndex && <span aria-hidden="true">✓</span>}
+                      {i === activeSourceIndex && <Icon name="check" size={18} />}
                     </button>
                   </li>
                 ))}
@@ -710,97 +857,68 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
           {panel === "audio" && (
             <>
               <div className="vp-panel-head">
-                <button type="button" className="vp-backlink" onClick={() => setPanel("settings")}>
-                  Back
-                </button>
+                <button type="button" className="vp-backlink" onClick={() => setPanel("settings")}>Back</button>
                 <strong>Audio</strong>
-                <button type="button" className="vp-x" onClick={closePanel} aria-label="Close audio">
-                  ✕
+                <button type="button" className="vp-panel-close" onClick={closePanel} aria-label="Close audio">
+                  <Icon name="close" size={18} />
                 </button>
               </div>
               <ul className="vp-options">
                 <li>
                   <button type="button" className="vp-option" disabled>
                     <span>Default</span>
-                    <span aria-hidden="true">✓</span>
+                    <Icon name="check" size={18} />
                   </button>
                 </li>
               </ul>
             </>
           )}
 
-          {panel === "subs" && tracks.length > 0 && (
+          {panel === "subs" && (
             <>
               <div className="vp-panel-head">
-                <button type="button" className="vp-backlink" onClick={() => setPanel("settings")}>
-                  Back
-                </button>
+                <button type="button" className="vp-backlink" onClick={() => setPanel("settings")}>Back</button>
                 <strong>Subtitles</strong>
-                <button type="button" className="vp-x" onClick={closePanel} aria-label="Close subtitles">
-                  ✕
+                <button type="button" className="vp-panel-close" onClick={closePanel} aria-label="Close subtitles">
+                  <Icon name="close" size={18} />
                 </button>
               </div>
-              <ul className="vp-options">
-                <li>
-                  <button
-                    type="button"
-                    className="vp-option"
-                    disabled={subIndex === null}
-                    onClick={() => {
-                      setSubIndex(null);
-                      setPanel("settings");
-                    }}
-                  >
-                    <span>Off</span>
-                    {subIndex === null && <span aria-hidden="true">✓</span>}
-                  </button>
-                </li>
-                {tracks.map((t, i) => (
-                  <li key={t.id}>
+              {tracks.length === 0 ? (
+                <p className="vp-empty">No subtitle tracks for this source.</p>
+              ) : (
+                <ul className="vp-options">
+                  <li>
                     <button
                       type="button"
                       className="vp-option"
-                      disabled={subIndex === i}
+                      disabled={subIndex === null}
                       onClick={() => {
-                        setSubIndex(i);
+                        setSubIndex(null);
                         setPanel("settings");
                       }}
                     >
-                      <span>{t.language}</span>
-                      {subIndex === i && <span aria-hidden="true">✓</span>}
+                      <span>Off</span>
+                      {subIndex === null && <Icon name="check" size={18} />}
                     </button>
                   </li>
-                ))}
-              </ul>
-            </>
-          )}
-
-          {panel === "speed" && (
-            <>
-              <div className="vp-panel-head">
-                <button type="button" className="vp-backlink" onClick={() => setPanel("settings")}>
-                  Back
-                </button>
-                <strong>Playback speed</strong>
-                <button type="button" className="vp-x" onClick={closePanel} aria-label="Close speed">
-                  ✕
-                </button>
-              </div>
-              <ul className="vp-options">
-                {SPEEDS.map((s) => (
-                  <li key={s}>
-                    <button
-                      type="button"
-                      className="vp-option"
-                      disabled={rate === s}
-                      onClick={() => pickRate(s)}
-                    >
-                      <span>{s === 1 ? "Normal" : `${s}×`}</span>
-                      {rate === s && <span aria-hidden="true">✓</span>}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+                  {tracks.map((t, i) => (
+                    <li key={t.id}>
+                      <button
+                        type="button"
+                        className="vp-option"
+                        disabled={subIndex === i}
+                        onClick={() => {
+                          setSubIndex(i);
+                          setPanel("settings");
+                        }}
+                      >
+                        <span>{t.language}</span>
+                        {subIndex === i && <Icon name="check" size={18} />}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </>
           )}
         </div>
@@ -811,7 +929,7 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
           <div className="vp-shortcuts-head">
             <strong>Keyboard shortcuts</strong>
             <button type="button" onClick={() => setShowShortcuts(false)} aria-label="Close shortcuts">
-              ✕
+              <Icon name="close" size={16} />
             </button>
           </div>
           <ul>
@@ -826,7 +944,7 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
         </div>
       )}
 
-      {/* Bottom chrome — dulo-style transport row. */}
+      {/* Bottom chrome — red seek rail + the reference transport row. */}
       <div className="vp-bottom vp-chrome">
         <div
           className="vp-progress"
@@ -835,10 +953,14 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
           aria-valuemin={0}
           aria-valuemax={Math.round(dur)}
           aria-valuenow={Math.round(time)}
+          aria-valuetext={`${fmtTime(time)} of ${fmtTime(dur)}`}
           tabIndex={0}
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            if (rect.width > 0) seekToFraction((e.clientX - rect.left) / rect.width);
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            seekFromPointer(e);
+          }}
+          onPointerMove={(e) => {
+            if (e.buttons === 1) seekFromPointer(e);
           }}
           onKeyDown={(e) => {
             if (e.key === "ArrowLeft") {
@@ -849,6 +971,7 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
               seekBy(10);
             }
           }}
+          data-testid="seek-slider"
         >
           <span className="vp-buffered" style={{ width: `${Math.round(buffered * 100)}%` }} aria-hidden="true" />
           <span className="vp-played" style={{ width: `${Math.round(played * 100)}%` }} aria-hidden="true" />
@@ -856,16 +979,16 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
         </div>
         <div className="vp-controls">
           <button type="button" className="vp-btn vp-btn-primary" onClick={togglePlay} aria-label={isPlaying ? "Pause" : "Play"}>
-            {isPlaying ? "❚❚" : "▶"}
+            <Icon name={isPlaying ? "pause" : "play"} size={22} />
           </button>
           <button type="button" className="vp-btn" onClick={() => seekBy(-10)} aria-label="Back 10 seconds">
-            ↺
+            <Icon name="rewind" size={22} />
           </button>
           <button type="button" className="vp-btn" onClick={() => seekBy(10)} aria-label="Forward 10 seconds">
-            ↻
+            <Icon name="forward" size={22} />
           </button>
-          <button type="button" className="vp-btn" onClick={toggleMute} aria-label={muted || volume === 0 ? "Unmute" : "Mute"}>
-            {muted || volume === 0 ? "🔇" : volume < 0.5 ? "🔈" : "🔊"}
+          <button type="button" className="vp-btn vp-mute" onClick={toggleMute} aria-label={muted || volume === 0 ? "Unmute" : "Mute"}>
+            <Icon name={muted || volume === 0 ? "muted" : "volume"} size={21} />
           </button>
           <input
             type="range"
@@ -881,36 +1004,41 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
             {fmtTime(time)} / {fmtTime(dur)}
           </span>
           <span className="vp-spacer" />
-          <button
-            type="button"
-            className="vp-btn vp-tool"
-            onClick={() => setPanel(panel === "speed" ? null : "speed")}
-            aria-label="Playback speed"
-            aria-expanded={panel === "speed"}
-          >
-            ☷
-          </button>
+          {episodeList.length > 0 && (
+            <button
+              type="button"
+              className="vp-btn vp-tool"
+              onClick={() => setPanel(panel === "episodes" ? null : "episodes")}
+              aria-label="Episodes"
+              aria-expanded={panel === "episodes"}
+              data-testid="episodes-button"
+            >
+              <Icon name="episodes" size={21} />
+            </button>
+          )}
           <button
             type="button"
             className="vp-btn vp-tool"
             onClick={() => setPanel(panel === "subs" ? null : "subs")}
             aria-label="Subtitles"
             aria-expanded={panel === "subs"}
+            data-testid="subtitles-button"
           >
-            ▤
+            <Icon name="subtitles" size={21} />
           </button>
           <button
             type="button"
             className="vp-btn vp-tool"
             onClick={() => setPanel(panel === "settings" ? null : "settings")}
             aria-label="Settings"
-            aria-expanded={panel === "settings" || panel === "sources"}
+            aria-expanded={panel === "settings" || panel === "sources" || panel === "quality" || panel === "audio"}
+            data-testid="settings-button"
           >
-            ⚙
+            <Icon name="settings" size={21} />
           </button>
           {pipSupported && (
             <button type="button" className="vp-btn vp-tool" onClick={() => void togglePip()} aria-label="Picture in picture">
-              ⧉
+              <Icon name="pip" size={21} />
             </button>
           )}
           <button
@@ -919,7 +1047,7 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
             onClick={toggleFullscreen}
             aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
           >
-            {isFullscreen ? "⤢" : "⛶"}
+            <Icon name="fullscreen" size={21} />
           </button>
         </div>
       </div>
